@@ -1,0 +1,19 @@
+﻿services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: neuroanvesha-postgres
+    environment:
+      POSTGRES_DB: neuroanvesha
+      POSTGRES_USER: neuro
+      POSTGRES_PASSWORD: neuro-local-only
+    ports:
+      - "5432:5432"
+    volumes:
+      - neuroanvesha-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U neuro -d neuroanvesha"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+volumes:
+  neuroanvesha-postgres-data:

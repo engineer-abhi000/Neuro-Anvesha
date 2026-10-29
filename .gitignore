@@ -1,0 +1,10 @@
+﻿.m2/
+backend/target/
+backend/var/
+backend/.env
+frontend/node_modules/
+frontend/dist/
+.env
+.env.*
+!.env.example
+*.log
