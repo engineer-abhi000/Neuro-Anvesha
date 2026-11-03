@@ -29,7 +29,7 @@ Request and response fields are described in `../docs/api-contract.md`. Errors u
 
 MRI binary contents are stored under `MRI_STORAGE_ROOT`; PostgreSQL contains only an opaque generated storage key and metadata. Uploads are limited to 100 MB and checked for JPEG, PNG, or DICOM signatures. Do not mount this storage directory as a public web directory.
 
-Analysis jobs persist status transitions and prediction records. No model runtime/checkpoint is included in this repository. Until an `AnalysisProvider` implementation is wired to the Python inference service, jobs finish with `ANALYSIS_PROVIDER_UNAVAILABLE`; the API deliberately does not fabricate predictions. Authentication and patient-level authorization are also not implemented yet, so this service is for local development only and must not be exposed with real patient data.
+Analysis jobs persist status transitions and prediction records. The repository contains a shared Python AI service and model-building/training code, but no trained checkpoint or connected inference provider. Until an `AnalysisProvider` implementation is wired to a configured model-serving path, jobs finish with `ANALYSIS_PROVIDER_UNAVAILABLE`; the API deliberately does not fabricate predictions. Authentication and patient-level authorization are also not implemented yet, so this service is for local development only and must not be exposed with real patient data.
 
 ## Tests
 

@@ -1,17 +1,17 @@
 # Dataset audit implementation plan
 
-**Status:** specification only. Do not run until an archive has been authorized and obtained. No candidate is currently approved for training.
+**Status (2026-10-30):** dataset audit engineering is authorized for the staged Nickparvar Version 2 directory supplied through `$env:NEUROANVESHA_DATA_ROOT`. Run the audit read-only and write reports to a new directory outside the repository. The source archive file/checksum is unavailable; record a deterministic image-file tree SHA-256. Do not train, freeze the proposed split, or claim patient-level independence. A final split requires owner review of the audit outputs.
 
 ## 1. Inputs and immutable capture
 
-For each archive, create a read-only source directory and a separate generated audit directory. Never edit, rename, normalize in place, or delete files in the source archive. Capture:
+For each archive, create a read-only source directory and a separate generated audit directory. Never edit, rename, normalize in place, or delete files in the source archive. For this staged folder, capture:
 
 - Candidate option (A, B, or C), dataset title, source URL/DOI, source and release version, access date, stated archive size and reported counts.
 - License/terms URL and saved text or a dated rights review, attribution requirements, and the project authorization for intended use.
 - Original archive filename, byte length, SHA-256, acquisition method, and extraction tool/version. For option C, record each component archive separately.
 - Exact software/runtime versions, audit script revision, command line, configuration, OS, timestamp, and random seed used for proposed splits.
 
-If archive identity, provenance, or permissions cannot be pinned, stop before image processing or training and record the blocker.
+Record unresolved archive identity, provenance, and rights as blockers. The approved technical inventory/audit may document those limitations; stop before research use, redistribution, or training until the relevant rights and provenance decisions are resolved.
 
 ## 2. Manifest schema
 

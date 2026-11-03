@@ -1,0 +1,52 @@
+# Initial Objective 1 experiment settings only; these are not a finalized protocol.
+[dataset]
+# Set NEUROANVESHA_DATASET_MANIFEST to override this empty default.
+manifest_path = ""
+
+[experiment]
+class_names = ["glioma", "meningioma", "pituitary_tumor", "no_tumor"]
+image_width = 224
+image_height = 224
+random_seed = 42
+epochs = 10
+learning_rate = 0.001
+device = "auto"
+
+[model]
+architecture = "resnet18"
+num_classes = 4
+input_channels = 3
+# Dimensions follow experiment.image_width and experiment.image_height above.
+# Set true only when intentionally downloading the selected torchvision weights.
+pretrained = false
+
+[preprocessing]
+# Initial values only; confirm with the approved experimental protocol.
+normalization_mean = [0.5, 0.5, 0.5]
+normalization_std = [0.5, 0.5, 0.5]
+# Disabled by default because horizontal reflection changes laterality.
+training_horizontal_flip_probability = 0.0
+
+[data_loader]
+batch_size = 16
+num_workers = 0
+pin_memory = false
+drop_last = false
+
+[training]
+# Provisional baseline starting values; not an experimentally selected optimizer.
+optimizer = "adam" # adam | sgd
+weight_decay = 0.0001
+momentum = 0.9
+scheduler = "step_lr" # none | step_lr | reduce_on_plateau
+scheduler_step_size = 3
+scheduler_gamma = 0.1
+plateau_factor = 0.5
+plateau_patience = 2
+early_stopping_metric = "f1_macro"
+early_stopping_mode = "max"
+early_stopping_patience = 5
+early_stopping_min_delta = 0.0
+deterministic = true
+# External to the repository by default; override with NEUROANVESHA_CHECKPOINT_DIR.
+checkpoint_directory = "~/.neuroanvesha/checkpoints"
