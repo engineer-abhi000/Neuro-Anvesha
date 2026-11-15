@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import platform
 import random
@@ -226,6 +227,48 @@ def _checkpoint_payload(
     }
 
 
+def _replay_legacy_cpu_rng_epoch(
+    model: nn.Module,
+    train_loader: DataLoader,
+    validation_loader: DataLoader,
+    *,
+    seed: int,
+    completed_epochs: int,
+) -> None:
+    """Recreate RNG/data-loader state after legacy deterministic CPU epochs.
+
+    M4 checkpoints written before RNG-state persistence still contain model,
+    optimizer, scheduler and epoch state. For the original CPU configuration
+    (zero workers and no stochastic augmentation), replaying the same train
+    order and training-mode stochastic layers reconstructs the next-epoch RNG
+    stream without updating weights or BatchNorm buffers.
+    """
+    if train_loader.num_workers != 0 or validation_loader.num_workers != 0:
+        raise ValueError("Legacy checkpoint resume requires num_workers=0")
+    if train_loader.generator is None or validation_loader.generator is None:
+        raise ValueError("Legacy checkpoint resume requires seeded DataLoader generators")
+    if completed_epochs <= 0:
+        raise ValueError("completed_epochs must be positive for legacy RNG reconstruction")
+
+    train_loader.generator.manual_seed(seed)
+    validation_loader.generator.manual_seed(seed)
+    seed_everything(seed, deterministic=True)
+
+    for _epoch in range(completed_epochs):
+        model.train()
+        for module in model.modules():
+            if isinstance(module, nn.modules.batchnorm._BatchNorm):
+                module.eval()
+
+        with torch.inference_mode():
+            for inputs, _targets in train_loader:
+                model(inputs)
+        # DataLoader iterator construction consumes its independent base-seed
+        # draw, even with the sequential validation sampler and no augmentation.
+        validation_iterator = iter(validation_loader)
+        del validation_iterator
+
+
 def fit(
     model: nn.Module,
     train_loader: DataLoader,
@@ -234,8 +277,14 @@ def fit(
     *,
     model_identifier: str | None = None,
     checkpoint_manager: CheckpointManager | None = None,
+    resume_from: str | Path | None = None,
 ) -> TrainingResult:
-    """Train using train and validation data only; test loaders are not accepted."""
+    """Train using train and validation data only; test loaders are not accepted.
+
+    ``resume_from`` restores a compatible latest checkpoint and continues at
+    the following epoch. Legacy deterministic CPU checkpoints without stored
+    RNG state are resumed by replaying the saved train epochs' RNG consumption.
+    """
     identifier = model_identifier or config.model.architecture
     if identifier != config.model.architecture:
         raise ValueError(
@@ -243,6 +292,8 @@ def fit(
             f"{config.model.architecture!r}"
         )
 
+    if resume_from is not None and not config.training.deterministic:
+        raise ValueError("Checkpoint resumption requires deterministic training")
     seed_everything(config.experiment.random_seed, deterministic=config.training.deterministic)
     # Factory-created loaders have independent shuffle/worker generators; reset
     # them at each fit so reusing loader objects with the same seed is repeatable.
@@ -262,28 +313,180 @@ def fit(
     manager = checkpoint_manager or CheckpointManager(
         Path(config.training.checkpoint_directory).expanduser(), _run_id()
     )
-    started_at = datetime.now(timezone.utc)
-    timer_started = time.perf_counter()
     model_metadata = asdict(get_model_metadata(model, identifier, config))
+    history: list[dict[str, object]] = []
+    elapsed_offset = 0.0
+    start_epoch = 1
+    started_at_utc = datetime.now(timezone.utc).isoformat()
+    resume_payload: dict[str, object] | None = None
+    resume_best_payload: dict[str, object] | None = None
+    if resume_from is not None:
+        source_path = Path(resume_from).expanduser().resolve()
+        if not source_path.is_file():
+            raise FileNotFoundError(f"Resume checkpoint does not exist: {source_path}")
+        resume_payload = torch.load(source_path, map_location=device, weights_only=False)
+        if not isinstance(resume_payload, dict) or resume_payload.get("format_version") != 1:
+            raise ValueError("Resume checkpoint has an unsupported format")
+        if resume_payload.get("model_identifier") != identifier:
+            raise ValueError("Resume checkpoint model identifier does not match the selected model")
+        if resume_payload.get("seed") != config.experiment.random_seed:
+            raise ValueError("Resume checkpoint random seed does not match the experiment configuration")
+        if Path(str(resume_payload.get("dataset_manifest", ""))).resolve() != Path(
+            str(config.dataset.manifest_path)
+        ).resolve():
+            raise ValueError("Resume checkpoint manifest path does not match the experiment")
+        saved_configuration = copy.deepcopy(resume_payload.get("configuration"))
+        current_configuration = asdict(config)
+        if not isinstance(saved_configuration, dict):
+            raise ValueError("Resume checkpoint does not contain configuration metadata")
+        # The total epoch budget may be increased to continue a deliberately
+        # interrupted run; all other experimental settings must match.
+        saved_configuration["experiment"]["epochs"] = current_configuration["experiment"]["epochs"]
+        saved_configuration["training"]["checkpoint_directory"] = current_configuration["training"][
+            "checkpoint_directory"
+        ]
+        if saved_configuration != current_configuration:
+            raise ValueError("Resume checkpoint configuration does not match the current experiment")
+        if resume_payload.get("used_splits") != ["train", "validation"]:
+            raise ValueError("Resume checkpoint was not produced from train/validation splits only")
+        completed_epoch = int(resume_payload.get("epoch", 0))
+        history_value = resume_payload.get("history")
+        if (
+            completed_epoch <= 0
+            or not isinstance(history_value, list)
+            or len(history_value) != completed_epoch
+            or completed_epoch >= config.experiment.epochs
+            or any(int(item.get("epoch", -1)) != index for index, item in enumerate(history_value, 1))
+        ):
+            raise ValueError("Resume checkpoint epoch/history is incomplete or already at the configured limit")
+        if resume_payload.get("metric_name") != config.training.early_stopping_metric:
+            raise ValueError("Resume checkpoint selection metric does not match the configuration")
+        if config.preprocessing.training_horizontal_flip_probability != 0.0:
+            raise ValueError("Legacy checkpoint resume requires disabled stochastic augmentation")
+        if device.type != "cpu":
+            if "torch_rng_state" not in resume_payload:
+                raise ValueError("Legacy checkpoint has no RNG state and can only be resumed on CPU")
+        if train_loader.num_workers != 0 or validation_loader.num_workers != 0:
+            raise ValueError("Legacy checkpoint resume requires num_workers=0")
+
+        model.load_state_dict(resume_payload["model_state_dict"])
+        if "optimizer_state_dict" not in resume_payload:
+            raise ValueError("Resume checkpoint does not contain optimizer state")
+        optimizer.load_state_dict(resume_payload["optimizer_state_dict"])
+        if scheduler is None:
+            if resume_payload.get("scheduler_state_dict") is not None:
+                raise ValueError("Resume checkpoint has scheduler state but the configured scheduler is disabled")
+        else:
+            if resume_payload.get("scheduler_state_dict") is None:
+                raise ValueError("Resume checkpoint does not contain scheduler state")
+            scheduler.load_state_dict(resume_payload["scheduler_state_dict"])
+
+        history = copy.deepcopy(history_value)
+        should_stop = False
+        for record in history:
+            prior_loss = float(record["validation_loss"])
+            prior_metrics = record["validation_metrics"]
+            should_stop = stopper.update(
+                _metric_value(config.training.early_stopping_metric, prior_loss, prior_metrics),
+                int(record["epoch"]),
+            )
+        if should_stop:
+            raise ValueError("Resume checkpoint already satisfies the configured early-stopping condition")
+
+        locations = resume_payload.get("checkpoint_locations")
+        if not isinstance(locations, dict) or not locations.get("best"):
+            raise ValueError("Resume checkpoint does not identify its best checkpoint")
+        best_source = Path(str(locations["best"])).expanduser().resolve()
+        if not best_source.is_file():
+            raise FileNotFoundError(f"Resume best checkpoint does not exist: {best_source}")
+        resume_best_payload = torch.load(best_source, map_location=device, weights_only=False)
+        if not isinstance(resume_best_payload, dict) or int(resume_best_payload.get("epoch", 0)) != stopper.best_epoch:
+            raise ValueError("Resume best checkpoint does not match the best epoch in its history")
+
+        start_epoch = completed_epoch + 1
+        elapsed_offset = float(resume_payload.get("elapsed_seconds", 0.0))
+        started_at_utc = str(resume_payload.get("started_at_utc", started_at_utc))
+
+    timer_started = time.perf_counter()
+    if resume_payload is not None:
+        # Checkpoint output uses a new run ID so the user's epoch-1 artifacts
+        # stay untouched. Seed the resumed directory with latest and best
+        # states before any subsequent optimizer step.
+        if any(path.exists() for path in (manager.best_path, manager.latest_path, manager.history_path)):
+            raise FileExistsError("Resume run ID already has checkpoint artifacts; choose a new run ID")
+        if "torch_rng_state" in resume_payload:
+            torch.set_rng_state(resume_payload["torch_rng_state"])
+        else:
+            _replay_legacy_cpu_rng_epoch(
+                model,
+                train_loader,
+                validation_loader,
+                seed=config.experiment.random_seed,
+                completed_epochs=completed_epoch,
+            )
+        resume_metadata = {
+            "run_identifier": manager.run_id,
+            "resume_source_checkpoint": str(Path(resume_from).expanduser().resolve()),
+            "checkpoint_locations": {
+                "best": str(manager.best_path),
+                "latest": str(manager.latest_path),
+                "history": str(manager.history_path),
+            },
+        }
+        resume_payload.update(resume_metadata)
+        resume_payload["configuration"] = asdict(config)
+        resume_payload["device_info"] = asdict(device_info)
+        resume_best_payload.update(resume_metadata)
+        resume_best_payload["configuration"] = asdict(config)
+        resume_best_payload["device_info"] = asdict(device_info)
+        initial_history_document = {
+            "model_identifier": identifier,
+            "run_identifier": manager.run_id,
+            "resume_source_checkpoint": str(Path(resume_from).expanduser().resolve()),
+            "dataset_manifest": config.dataset.manifest_path,
+            "dataset_version": _dataset_version(train_loader),
+            "used_splits": ["train", "validation"],
+            "model_metadata": model_metadata,
+            "started_at_utc": started_at_utc,
+            "elapsed_seconds": elapsed_offset + (time.perf_counter() - timer_started),
+            "checkpoint_locations": resume_metadata["checkpoint_locations"],
+            "seed": config.experiment.random_seed,
+            "configuration": asdict(config),
+            "device_info": asdict(device_info),
+            "software_versions": _software_versions(),
+            "history": history,
+            "best_epoch": stopper.best_epoch,
+            "best_metric_name": config.training.early_stopping_metric,
+            "best_metric_value": stopper.best_value,
+        }
+        manager.save_epoch(resume_payload, initial_history_document, is_best=False)
+        CheckpointManager._atomic_torch_save(resume_best_payload, manager.best_path)
+
     run_metadata: dict[str, object] = {
         "run_identifier": manager.run_id,
         "dataset_manifest": config.dataset.manifest_path,
         "dataset_version": _dataset_version(train_loader),
         "used_splits": ["train", "validation"],
         "model_metadata": model_metadata,
-        "started_at_utc": started_at.isoformat(),
+        "started_at_utc": started_at_utc,
         "checkpoint_locations": {
             "best": str(manager.best_path),
             "latest": str(manager.latest_path),
             "history": str(manager.history_path),
         },
+        **(
+            {"resume_source_checkpoint": str(Path(resume_from).expanduser().resolve())}
+            if resume_from is not None
+            else {}
+        ),
     }
-    history: list[dict[str, object]] = []
-    epoch_records: list[EpochMetrics] = []
+    epoch_records: list[EpochMetrics] = [
+        EpochMetrics(**record) for record in history
+    ]
     criterion = nn.CrossEntropyLoss()
     stopped_early = False
 
-    for epoch in range(1, config.experiment.epochs + 1):
+    for epoch in range(start_epoch, config.experiment.epochs + 1):
         current_lr = float(optimizer.param_groups[0]["lr"])
         training_loss = _train_epoch(model, train_loader, optimizer, criterion, device)
         validation_loss, validation_metrics = evaluate(
@@ -325,12 +528,15 @@ def fit(
             metric_value=monitored_value,
             epoch_metrics=epoch_record,
             history=history,
-            run_metadata={**run_metadata, "elapsed_seconds": time.perf_counter() - timer_started},
+            run_metadata={
+                **run_metadata,
+                "elapsed_seconds": elapsed_offset + (time.perf_counter() - timer_started),
+            },
         )
         history_document = {
             "model_identifier": identifier,
             **run_metadata,
-            "elapsed_seconds": time.perf_counter() - timer_started,
+            "elapsed_seconds": elapsed_offset + (time.perf_counter() - timer_started),
             "seed": config.experiment.random_seed,
             "configuration": asdict(config),
             "device_info": asdict(device_info),
@@ -350,7 +556,7 @@ def fit(
     return TrainingResult(
         model_identifier=identifier,
         device=device_info,
-        epochs_completed=len(epoch_records),
+        epochs_completed=len(history),
         best_epoch=stopper.best_epoch,
         best_metric_name=config.training.early_stopping_metric,
         best_metric_value=stopper.best_value,

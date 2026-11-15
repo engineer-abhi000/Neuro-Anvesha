@@ -32,6 +32,7 @@ class InferenceProfileTests(unittest.TestCase):
         self.assertGreater(result.serialized_state_dict_bytes, 0)
         self.assertGreater(result.mean_batch_latency_ms, 0)
         self.assertGreater(result.median_batch_latency_ms, 0)
+        self.assertGreaterEqual(result.p95_batch_latency_ms, result.median_batch_latency_ms)
         self.assertGreater(result.throughput_images_per_second, 0)
         self.assertIsNone(result.peak_cuda_allocated_bytes)
         self.assertIn("no dataset images", result.input_source)

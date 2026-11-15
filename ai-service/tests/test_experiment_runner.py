@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import tempfile
 import unittest
 from dataclasses import replace
@@ -79,6 +80,56 @@ class ExperimentRunnerTests(unittest.TestCase):
                 self.assertEqual(len(history["history"]), 1)
             finally:
                 self.cleanup_run(output_directory, run_id)
+
+    def test_runner_resumes_from_checkpoint_without_overwriting_original_artifacts(self) -> None:
+        with SyntheticManifest() as fixture:
+            base_config = self.config_for_cpu_smoke()
+            initial_config = replace(
+                base_config,
+                experiment=replace(base_config.experiment, epochs=2),
+            )
+            resumed_config = replace(
+                initial_config,
+                experiment=replace(initial_config.experiment, epochs=3),
+            )
+            first_run_id = f"m5resume-source-{uuid4().hex}"
+            resumed_run_id = f"m5resume-next-{uuid4().hex}"
+            output_directory = Path(tempfile.gettempdir())
+            try:
+                first = run_experiment(
+                    "mobilenet_v3_small",
+                    initial_config,
+                    fixture.manifest_path,
+                    first_run_id,
+                    output_directory,
+                )
+                original_digest = hashlib.sha256(first.latest_checkpoint.read_bytes()).hexdigest()
+                resumed = run_experiment(
+                    "mobilenet_v3_small",
+                    resumed_config,
+                    fixture.manifest_path,
+                    resumed_run_id,
+                    output_directory,
+                    resume_checkpoint=first.latest_checkpoint,
+                )
+
+                self.assertEqual(resumed.epochs_completed, 3)
+                self.assertEqual([item.epoch for item in resumed.history], [1, 2, 3])
+                self.assertNotEqual(resumed.latest_checkpoint, first.latest_checkpoint)
+                self.assertTrue(first.latest_checkpoint.is_file())
+                self.assertEqual(
+                    hashlib.sha256(first.latest_checkpoint.read_bytes()).hexdigest(),
+                    original_digest,
+                )
+                history = json.loads(resumed.history_file.read_text(encoding="utf-8"))
+                self.assertEqual(history["resume_source_checkpoint"], str(first.latest_checkpoint.resolve()))
+                self.assertEqual(history["history"][0]["epoch"], 1)
+                self.assertEqual(history["history"][1]["epoch"], 2)
+                self.assertEqual(history["history"][2]["epoch"], 3)
+                self.assertEqual(history["used_splits"], ["train", "validation"])
+            finally:
+                self.cleanup_run(output_directory, first_run_id)
+                self.cleanup_run(output_directory, resumed_run_id)
 
     def test_training_only_smoke_mode_requests_only_train_partition(self) -> None:
         with SyntheticManifest() as fixture:

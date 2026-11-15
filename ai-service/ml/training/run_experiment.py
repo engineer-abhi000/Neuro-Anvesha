@@ -37,6 +37,7 @@ def run_experiment(
     *,
     training_only_smoke_test: bool = False,
     smoke_test_max_training_records: int = 8,
+    resume_checkpoint: str | Path | None = None,
 ) -> TrainingResult | TrainingSmokeTestResult:
     """Run one configured experiment using the existing M2–M4 components.
 
@@ -87,6 +88,8 @@ def run_experiment(
     )
     model = create_configured_model(config)
     if training_only_smoke_test:
+        if resume_checkpoint is not None:
+            raise ValueError("Checkpoint resumption is not supported in training-only smoke-test mode")
         return run_training_only_smoke_test(
             model,
             loaders["train"],
@@ -101,6 +104,7 @@ def run_experiment(
         config,
         model_identifier=model_identifier,
         checkpoint_manager=checkpoint_manager,
+        resume_from=resume_checkpoint,
     )
 
 
@@ -120,6 +124,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--output-directory", required=True, type=Path)
     parser.add_argument(
+        "--resume-from",
+        type=Path,
+        default=None,
+        help="Resume from a compatible latest training checkpoint; writes under this run ID",
+    )
+    parser.add_argument(
         "--training-only-smoke-test",
         action="store_true",
         help="one training-only epoch; no validation/test samples or research metrics",
@@ -137,6 +147,7 @@ def main(argv: list[str] | None = None) -> int:
         args.manifest,
         args.run_id,
         args.output_directory,
+        resume_checkpoint=args.resume_from,
         training_only_smoke_test=args.training_only_smoke_test,
         smoke_test_max_training_records=args.smoke_test_max_training_records,
     )

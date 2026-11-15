@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import math
 import platform
 import statistics
 import time
@@ -29,6 +30,7 @@ class InferenceProfile:
     median_batch_latency_ms: float
     throughput_images_per_second: float
     peak_cuda_allocated_bytes: int | None
+    p95_batch_latency_ms: float
     input_source: str = "synthetic zero tensor; no dataset images used"
 
 
@@ -104,6 +106,7 @@ def profile_inference(
             serialized_state_dict_bytes=buffer.tell(),
             mean_batch_latency_ms=statistics.fmean(measurements) * 1000.0,
             median_batch_latency_ms=statistics.median(measurements) * 1000.0,
+            p95_batch_latency_ms=sorted(measurements)[math.ceil(0.95 * len(measurements)) - 1] * 1000.0,
             throughput_images_per_second=batch_size * measurement_iterations / elapsed,
             peak_cuda_allocated_bytes=peak_memory,
         )
