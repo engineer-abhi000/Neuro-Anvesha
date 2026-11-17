@@ -1,23 +1,63 @@
-﻿import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { getClassification } from '../services/researchService.js';
+import { createClassificationPoller } from '../services/classificationPolling.js';
+
+function initialState(runId = '') {
+  return {
+    runId,
+    data: null,
+    phase: runId ? 'queued' : 'idle',
+    error: '',
+    loading: Boolean(runId),
+    isPolling: Boolean(runId),
+    retryAttempts: 0,
+    retryExhausted: false,
+  };
+}
 
 export function useClassification(runId) {
-  const [data, setData] = useState(null);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(Boolean(runId));
-  const [tick, setTick] = useState(0);
+  const [snapshot, setSnapshot] = useState(() => initialState(runId));
+  const pollerRef = useRef(null);
+
   useEffect(() => {
-    if (!runId) { setLoading(false); return undefined; }
+    if (!runId) {
+      setSnapshot(initialState());
+      pollerRef.current = null;
+      return undefined;
+    }
+
     let active = true;
-    let timer;
-    setLoading(true); setError('');
-    getClassification(runId).then((result) => {
-      if (!active) return;
-      setData(result);
-      if (['queued', 'running'].includes(result?.status)) timer = setTimeout(() => setTick((n) => n + 1), 2500);
-    }).catch((reason) => { if (active) setError(reason.message || 'Could not load classification.'); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; clearTimeout(timer); };
-  }, [runId, tick]);
-  return { data, error, loading };
+    setSnapshot(initialState(runId));
+    const poller = createClassificationPoller({
+      runId,
+      fetchRun: (id, options) => getClassification(id, options),
+      onUpdate: (next) => { if (active) setSnapshot(next); },
+    });
+    pollerRef.current = { runId, poller };
+    poller.start();
+
+    return () => {
+      active = false;
+      poller.stop();
+      if (pollerRef.current?.poller === poller) pollerRef.current = null;
+    };
+  }, [runId]);
+
+  const refresh = useCallback(() => {
+    if (pollerRef.current?.runId !== runId) return false;
+    return pollerRef.current.poller.refresh();
+  }, [runId]);
+
+  const current = snapshot.runId === runId ? snapshot : initialState(runId);
+  return {
+    data: current.data,
+    error: current.error,
+    loading: current.loading,
+    status: current.phase,
+    isPolling: current.isPolling,
+    retryAttempts: current.retryAttempts,
+    retryExhausted: current.retryExhausted,
+    canRefresh: Boolean(runId) && !['succeeded', 'failed'].includes(current.phase),
+    refresh,
+  };
 }

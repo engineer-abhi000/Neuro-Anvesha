@@ -8,7 +8,7 @@ spring:
   datasource:
     url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/neuroanvesha}
     username: ${DATABASE_USERNAME:neuro}
-    password: ${DATABASE_PASSWORD:neuro-local-only}
+    password: ${DATABASE_PASSWORD:ram@00000}
     hikari:
       maximum-pool-size: 10
   flyway:
@@ -22,3 +22,7 @@ neuroanvesha:
     root: ${MRI_STORAGE_ROOT:./var/mri}
   cors:
     allowed-origin: ${FRONTEND_ORIGIN:http://localhost:5173}
+  ai-service:
+    base-url: ${AI_SERVICE_BASE_URL:}
+    connect-timeout: ${AI_SERVICE_CONNECT_TIMEOUT:2s}
+    read-timeout: ${AI_SERVICE_READ_TIMEOUT:60s}

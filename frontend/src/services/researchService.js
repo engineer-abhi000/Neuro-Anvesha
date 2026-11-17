@@ -11,7 +11,7 @@ export async function uploadMri(file, { modality, scanDate }) {
 export async function startClassification({ studyId, modelVersionId }) {
   return apiRequest('/classifications', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ studyId, modelVersionId }) });
 }
-export const getClassification = (runId) => apiRequest(`/classifications/${encodeURIComponent(runId)}`);
+export const getClassification = (runId, { signal } = {}) => apiRequest(`/classifications/${encodeURIComponent(runId)}`, { signal });
 export const getModels = () => apiRequest('/models');
 export const getModelPerformance = (modelId) => apiRequest(`/models/${encodeURIComponent(modelId)}/performance`);
 export const getExperiments = () => apiRequest('/experiments?limit=100');

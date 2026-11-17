@@ -1,0 +1,26 @@
+{
+  "default_model_version_id": "f57ecac7-39a3-4508-80ea-c291be455f4e",
+  "models": [
+    {
+      "architecture": "mobilenet_v3_small",
+      "model_version_id": "ff693d39-2b06-46ef-8bfa-e39e643446ce",
+      "version": "obj1-mnv3s-real-20261113-v3-serving-v1",
+      "checkpoint": "%USERPROFILE%\\NeuroAnvesha-Experiments\\objective1\\mobilenet_v3_small_baseline\\serving\\obj1-mnv3s-real-20261113-v3-serving-v1.pt",
+      "sha256": "5f9d972678ff5619b6729a40b8bb647d52a621364bf464dc7f2d2bbe7e32b01c"
+    },
+    {
+      "architecture": "efficientnet_b0",
+      "model_version_id": "f57ecac7-39a3-4508-80ea-c291be455f4e",
+      "version": "obj1-efficientnet-b0-real-20261113-resume-v2-serving-v1",
+      "checkpoint": "%USERPROFILE%\\NeuroAnvesha-Experiments\\objective1\\efficientnet_b0_baseline\\serving\\obj1-efficientnet-b0-real-20261113-resume-v2-serving-v1.pt",
+      "sha256": "df810631be9def78ff531d16473258e90b154597c1558ca7ddb8b8e3369b7fd0"
+    },
+    {
+      "architecture": "resnet18",
+      "model_version_id": "dc48f2ff-dbd1-4a54-b6f4-e703c5ef342e",
+      "version": "obj1-resnet18-real-20261114-resume-v3-serving-v1",
+      "checkpoint": "%USERPROFILE%\\NeuroAnvesha-Experiments\\objective1\\resnet18_baseline\\serving\\obj1-resnet18-real-20261114-resume-v3-serving-v1.pt",
+      "sha256": "45b3701c46ad707200baa5c6984cf998af573d65202517fb8747d6456ad87c44"
+    }
+  ]
+}

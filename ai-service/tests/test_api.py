@@ -1,33 +1,27 @@
-"""In-process API tests; no network server or dataset is started."""
+"""API handler contract tests without opening Windows sandbox-blocked sockets."""
 
 import unittest
 
-from fastapi.testclient import TestClient
-
+from app.api.routes import model_status
 from app.main import create_app
 
 
 class ApiTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.client = TestClient(create_app())
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls.client.close()
-
     def test_health_endpoint(self) -> None:
-        response = self.client.get("/health")
+        application = create_app()
+        endpoint = next(
+            route.endpoint
+            for route in application.routes
+            if getattr(route, "path", None) == "/health"
+        )
+        self.assertEqual(endpoint(), {"status": "ok", "service": "neuroanvesha-ai"})
 
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"status": "ok", "service": "neuroanvesha-ai"})
-
-    def test_model_status_says_inference_is_unavailable(self) -> None:
-        response = self.client.get("/api/v1/model/status")
-
-        self.assertEqual(response.status_code, 200)
+    def test_model_status_preserves_unavailable_response(self) -> None:
+        application = create_app()
+        request = type("Request", (), {"app": application})()
+        result = model_status(request)
         self.assertEqual(
-            response.json(),
+            result.model_dump(exclude_unset=True),
             {
                 "loaded": False,
                 "inference_available": False,

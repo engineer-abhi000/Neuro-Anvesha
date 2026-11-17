@@ -10,7 +10,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 record StoredMri(String key, String mimeType) {}
 @Service
-class MriStorageService {
+public class MriStorageService {
     private final Path root;
     MriStorageService(@Value("${neuroanvesha.storage.root}") String root) { this.root = Path.of(root).toAbsolutePath().normalize(); }
     StoredMri store(MultipartFile file) {
@@ -33,4 +33,5 @@ class MriStorageService {
     }
     void delete(String key) { try { Files.deleteIfExists(root.resolve(key).normalize()); } catch(IOException ignored) { } }
     Path resolve(String key) { Path path=root.resolve(key).normalize(); if (!path.startsWith(root)) throw ApiException.badRequest("Invalid storage reference."); return path; }
+    public byte[] read(String key) throws IOException { return Files.readAllBytes(resolve(key)); }
 }

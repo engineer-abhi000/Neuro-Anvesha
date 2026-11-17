@@ -1,5 +1,13 @@
 # NeuroAnvesha AI Service
 
+The local three-model demo uses `NEUROANVESHA_MODEL_REGISTRY` pointing to
+`configs/demo-serving.json`. Each configured artifact is SHA-256 pinned and
+validated by the normal restricted loader. Requests dispatch by the existing
+`X-Model-Version-Id` UUID; unknown versions fail without fallback. Model status
+includes a `models` list with each loaded identity. Run the repository's
+`start-dev.ps1` for the verified local configuration. Details and real CPU
+measurements are in `../docs/OBJECTIVE_1_THREE_MODEL_DEMO_AND_CPU_BENCHMARK.md`.
+
 Objective 1 M1–M4 establish a shared Python service, data pipeline, torchvision architectures, and a configurable train/validation engine. This is one codebase for local Windows development and later Google Colab GPU work. Colab is an execution environment, not a separate implementation.
 
 ## Architecture
@@ -12,7 +20,25 @@ Objective 1 M1–M4 establish a shared Python service, data pipeline, torchvisio
 - `requirements-ml.txt`: Pillow, CPU-only PyTorch, and the matching CPU-only torchvision build used by the data and model pipelines. These large ML dependencies are separate from the small API environment.
 - Checkpoints and history default to `~/.neuroanvesha/checkpoints`, outside the repository. `NEUROANVESHA_CHECKPOINT_DIR` can select another explicit output directory.
 
-The service has `GET /health` and `GET /api/v1/model/status`. It starts without checkpoints. Model status reports that inference is unavailable; there are no prediction routes or fabricated results.
+The service has `GET /health`, `GET /api/v1/model/status`, and `POST /api/v1/predictions`. It starts without a checkpoint and reports inference unavailable; prediction requests then return HTTP 503. It never constructs random weights as a fallback. When a compatible trusted checkpoint is configured, the service validates and loads it at startup, then performs deterministic JPEG/PNG inference.
+
+## Inference foundation (B1 and B2.1)
+
+The inference loader is separate from API routing and reuses the model factory, device selection, and deterministic `EvaluationTransform`. Supported checkpoint architectures are `mobilenet_v3_small`, `efficientnet_b0`, and `resnet18`. The loader accepts the existing full-training checkpoint format only when its format version, architecture, canonical class order, four-class RGB dimensions, normalization, validation metadata, model state dictionary, and `model_version_id` are compatible. The required `model_version_id` is the UUID from the matching Spring `model_versions.id` registry row. Training-only smoke checkpoints and metadata marked synthetic are rejected. Loading uses `torch.load(..., weights_only=True)` and strict state-dictionary matching. Only configure a trusted checkpoint; `restore_checkpoint()` for training restoration remains a separate trusted-artifact utility.
+
+Configure the current process before starting Uvicorn:
+
+```powershell
+$env:NEUROANVESHA_MODEL_CHECKPOINT = '<absolute path to a trusted full train/validation checkpoint>'
+$env:NEUROANVESHA_MODEL_CHECKPOINT_SHA256 = '<optional expected SHA-256>'
+$env:NEUROANVESHA_MODEL_DEVICE = 'auto' # auto | cpu | cuda
+```
+
+The checkpoint path must be explicit and external to the request. SHA-256 verification is enforced when the optional expected hash is supplied. Without a configured checkpoint—or if it fails validation—health remains available, model status reports inference unavailable, and prediction returns 503 without exposing local paths or loader internals. No real trained checkpoint is included in the repository.
+
+`POST /api/v1/predictions` accepts raw image bytes with `Content-Type: image/jpeg` or `image/png` and requires `X-Model-Version-Id` containing the expected registry UUID. FastAPI compares it to the validated UUID in checkpoint metadata; mismatch returns HTTP 409. A successful response includes `predictedClass`, `confidence`, `classScores` (four canonical classes), `modelName`, and `modelVersionId`. Missing/malformed headers are rejected by request validation. Empty, undecodable, oversized, unsupported-format, and DICOM payloads are rejected. The existing preprocessing performs EXIF orientation, RGB conversion, resize, and the checkpoint's configured normalization. DICOM decoding/windowing is not implemented.
+
+The existing Spring provider sends the selected registry UUID and validates the returned UUID before its worker persists a prediction. The shared identifier is the existing `model_versions.id`; the public Spring analysis request/polling contract remains unchanged. Checkpoints produced by the current training code do not yet contain this registry binding, so they must remain unavailable until a controlled deployment packaging step records the correct UUID. Do not add or guess an identifier after training without verifying which registered model row represents that exact artifact.
 
 ## Local Windows setup
 

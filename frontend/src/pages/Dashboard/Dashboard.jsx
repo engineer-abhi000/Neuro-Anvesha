@@ -1,5 +1,8 @@
 ﻿import { useDashboardSummary } from '../../hooks/useDashboardSummary.js';
 
+import { Link, useNavigate } from 'react-router-dom';
+import { analysisResultsPath } from '../../services/analysisPresentation.js';
+
 const statisticCards = [
   { key: 'totalPatients', label: 'Total patients', icon: '♙', tone: 'blue' },
   { key: 'mriScans', label: 'MRI scans', icon: '▣', tone: 'violet' },
@@ -19,6 +22,7 @@ function EmptyState({ title, message }) {
 }
 
 export default function Dashboard() {
+  const navigate = useNavigate();
   const { summary, loading, error, refresh } = useDashboardSummary();
   const analyses = summary?.recentAnalyses ?? [];
 
@@ -44,7 +48,16 @@ export default function Dashboard() {
         <div className="panel-heading"><div><h2>Recent MRI analyses</h2><p>Latest classification activity in your workspace</p></div>{!loading && !error && analyses.length > 0 && <span className="record-count">{analyses.length} {analyses.length === 1 ? 'record' : 'records'}</span>}</div>
         {loading ? <div className="table-loading" role="status"><span className="spinner" /> Loading recent analyses…</div> : error ? <EmptyState title="Analyses couldn’t be loaded" message="Refresh the dashboard to try again." /> : analyses.length === 0 ? <EmptyState title="No MRI analyses yet" message="When scans are analyzed, their status and results will appear here." /> : (
           <div className="table-scroll"><table><thead><tr><th>Study</th><th>Scan date</th><th>Predicted class</th><th>Confidence</th><th>Status</th></tr></thead><tbody>
-            {analyses.map((analysis) => <tr key={analysis.runId}><td><span className="study-id">{analysis.displayName || analysis.studyId}</span></td><td>{formatDate(analysis.scanDate)}</td><td>{analysis.status === 'succeeded' ? (analysis.predictedClass || 'Unavailable') : '—'}</td><td>{analysis.status === 'succeeded' && Number.isFinite(analysis.confidence) ? `${(analysis.confidence * 100).toFixed(1)}%` : '—'}</td><td><span className={`status-pill status-${analysis.status}`}>{analysis.status}</span></td></tr>)}
+            {analyses.map((analysis) => {
+              const resultsPath = analysisResultsPath(analysis.runId);
+              return <tr key={analysis.runId || `${analysis.studyId}-${analysis.scanDate}`} className={resultsPath ? 'analysis-row-clickable' : undefined}
+                onClick={resultsPath ? () => navigate(resultsPath) : undefined}
+                onKeyDown={resultsPath ? (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); navigate(resultsPath); } } : undefined}
+                tabIndex={resultsPath ? 0 : undefined} role={resultsPath ? 'link' : undefined}
+                aria-label={resultsPath ? `Open analysis ${analysis.runId}` : undefined}>
+                <td>{resultsPath ? <Link to={resultsPath} onClick={(event) => event.stopPropagation()} aria-label={`View results for ${analysis.displayName || analysis.studyId}`}>{analysis.displayName || analysis.studyId}</Link> : <span className="study-id">{analysis.displayName || analysis.studyId}</span>}</td>
+                <td>{formatDate(analysis.scanDate)}</td><td>{analysis.status === 'succeeded' ? (analysis.predictedClass || 'Unavailable') : '—'}</td><td>{analysis.status === 'succeeded' && Number.isFinite(analysis.confidence) ? `${(analysis.confidence * 100).toFixed(1)}%` : '—'}</td><td><span className={`status-pill status-${analysis.status}`}>{analysis.status}</span></td></tr>;
+            })}
           </tbody></table></div>
         )}
         <div className="panel-disclaimer"><span aria-hidden="true">ⓘ</span> AI-assisted research prototype. Results support research workflows and do not replace clinical judgment.</div>

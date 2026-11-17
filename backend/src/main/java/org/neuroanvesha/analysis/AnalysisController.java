@@ -15,7 +15,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.server.ResponseStatusException;
+import org.neuroanvesha.scan.ScanInferenceInputService;
+import org.neuroanvesha.scan.StoredScanImage;
 
 record AnalysisRequest(@NotNull UUID studyId, @NotNull UUID modelVersionId) {}
 record ClassScore(@com.fasterxml.jackson.annotation.JsonProperty("class") String classLabel, double score) {}
@@ -52,29 +53,45 @@ class AnalysisService {
         },id);
     }
 }
-interface AnalysisProvider { PredictionResponse classify(UUID scanId,UUID modelVersionId); }
-@org.springframework.context.annotation.Configuration(proxyBeanMethods=false)
-class AnalysisProviderConfiguration {
-    @org.springframework.context.annotation.Bean
-    @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean(AnalysisProvider.class)
-    AnalysisProvider analysisProvider(){return new UnconfiguredAnalysisProvider();}
-}
+record AnalysisInferenceInput(byte[] imageBytes, String mimeType, UUID modelVersionId,
+                              String architecture, Map<String,String> classMapping) {}
+interface AnalysisProvider { PredictionResponse classify(AnalysisInferenceInput input); }
 class UnconfiguredAnalysisProvider implements AnalysisProvider {
-    public PredictionResponse classify(UUID scanId,UUID modelVersionId){throw new AnalysisUnavailableException();}
+    public PredictionResponse classify(AnalysisInferenceInput input){throw new AnalysisUnavailableException();}
 }
 class AnalysisUnavailableException extends RuntimeException {}
+class AnalysisUnsupportedInputException extends RuntimeException {
+    AnalysisUnsupportedInputException(String message) { super(message); }
+}
+class AnalysisModelIdentityException extends RuntimeException {
+    AnalysisModelIdentityException(String message) { super(message); }
+}
 @Component
 class AnalysisWorker {
-    private final JdbcTemplate jdbc; private final AnalysisProvider provider;
-    AnalysisWorker(JdbcTemplate jdbc,AnalysisProvider provider){this.jdbc=jdbc;this.provider=provider;}
+    private final JdbcTemplate jdbc; private final AnalysisProvider provider; private final ScanInferenceInputService scanInputs; private final ObjectMapper mapper;
+    AnalysisWorker(JdbcTemplate jdbc,AnalysisProvider provider,ScanInferenceInputService scanInputs,ObjectMapper mapper){this.jdbc=jdbc;this.provider=provider;this.scanInputs=scanInputs;this.mapper=mapper;}
     @Async("applicationTaskExecutor") public void execute(UUID id){
         try {
             UUID[] refs=jdbc.queryForObject("UPDATE analysis_jobs SET status='running',started_at=now() WHERE id=? AND status='queued' RETURNING scan_id,model_version_id",(rs,n)->new UUID[]{rs.getObject(1,UUID.class),rs.getObject(2,UUID.class)},id);
             if(refs==null)return;
-            PredictionResponse result=provider.classify(refs[0],refs[1]);
-            jdbc.update("INSERT INTO predictions(id,analysis_job_id,predicted_class,confidence,class_probabilities) VALUES (?,?,?, ?,?::jsonb)",UUID.randomUUID(),id,result.predictedClass(),result.confidence(),new ObjectMapper().writeValueAsString(result.classScores()));
+            StoredScanImage image=scanInputs.load(refs[0]);
+            ModelInferenceMetadata model=jdbc.query("SELECT architecture,class_mapping FROM model_versions WHERE id=? AND status='active'",rs->{
+                if(!rs.next()) return null;
+                Map<String,String> mapping;
+                try { mapping=mapper.readValue(rs.getString("class_mapping"),mapper.getTypeFactory().constructMapType(Map.class,String.class,String.class)); }
+                catch(Exception ex) { mapping=Map.of(); }
+                return new ModelInferenceMetadata(rs.getString("architecture"),mapping);
+            },refs[1]);
+            if(model==null) throw new IllegalStateException("Active model metadata was not found.");
+            PredictionResponse result=provider.classify(new AnalysisInferenceInput(image.bytes(),image.mimeType(),refs[1],model.architecture(),model.classMapping()));
+            jdbc.update("INSERT INTO predictions(id,analysis_job_id,predicted_class,confidence,class_probabilities) VALUES (?,?,?, ?,?::jsonb)",UUID.randomUUID(),id,result.predictedClass(),result.confidence(),mapper.writeValueAsString(result.classScores()));
             jdbc.update("UPDATE analysis_jobs SET status='succeeded',completed_at=now() WHERE id=?",id);
-        } catch(Exception ex){jdbc.update("UPDATE analysis_jobs SET status='failed',completed_at=now(),error_code=?,error_message=? WHERE id=?",ex instanceof AnalysisUnavailableException?"ANALYSIS_PROVIDER_UNAVAILABLE":"ANALYSIS_FAILED",ex instanceof AnalysisUnavailableException?"No inference provider is configured; no prediction was generated.":"The inference provider could not complete this run.",id);}
+        } catch(Exception ex){
+            String code=ex instanceof AnalysisUnavailableException?"ANALYSIS_PROVIDER_UNAVAILABLE":ex instanceof AnalysisUnsupportedInputException?"ANALYSIS_UNSUPPORTED_INPUT":ex instanceof AnalysisModelIdentityException?"ANALYSIS_MODEL_IDENTITY_MISMATCH":"ANALYSIS_FAILED";
+            String message=ex instanceof AnalysisUnavailableException?"The inference service is unavailable; no prediction was generated.":ex instanceof AnalysisUnsupportedInputException?ex.getMessage():ex instanceof AnalysisModelIdentityException?"The inference model identity could not be verified; no prediction was generated.":"The inference provider could not complete this run.";
+            jdbc.update("UPDATE analysis_jobs SET status='failed',completed_at=now(),error_code=?,error_message=? WHERE id=?",code,message,id);
+        }
     }
 }
+record ModelInferenceMetadata(String architecture,Map<String,String> classMapping) {}
 
