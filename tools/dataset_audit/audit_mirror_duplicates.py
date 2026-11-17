@@ -19,6 +19,10 @@ TRANSFORMS = {
     "horizontal_flip": Image.Transpose.FLIP_LEFT_RIGHT,
     "vertical_flip": Image.Transpose.FLIP_TOP_BOTTOM,
     "both_axes_flip": Image.Transpose.ROTATE_180,
+    "rotate_90": Image.Transpose.ROTATE_90,
+    "rotate_270": Image.Transpose.ROTATE_270,
+    "mirror_rotate_90": (Image.Transpose.FLIP_LEFT_RIGHT, Image.Transpose.ROTATE_90),
+    "mirror_rotate_270": (Image.Transpose.FLIP_LEFT_RIGHT, Image.Transpose.ROTATE_270),
 }
 
 
@@ -127,7 +131,9 @@ def compare_pair(cache: ImageCache, pair: dict[str, Any]) -> list[dict[str, Any]
     base_right = ImageOps.exif_transpose(right)
     results = []
     for name, operation in TRANSFORMS.items():
-        transformed = base_right.transpose(operation)
+        transformed = base_right
+        for step in operation if isinstance(operation, tuple) else (operation,):
+            transformed = transformed.transpose(step)
         pixel_exact = left.size == transformed.size and left.tobytes() == transformed.tobytes()
         distance = (_dhash(left) ^ _dhash(transformed)).bit_count()
         results.append({

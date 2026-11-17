@@ -45,10 +45,21 @@ class MirrorAuditTests(unittest.TestCase):
         return root, pair
 
     def test_exact_horizontal_vertical_and_both_axis_matches(self):
-        transforms = [Image.Transpose.FLIP_LEFT_RIGHT, Image.Transpose.FLIP_TOP_BOTTOM, Image.Transpose.ROTATE_180]
+        transforms = [
+            Image.Transpose.FLIP_LEFT_RIGHT, Image.Transpose.FLIP_TOP_BOTTOM, Image.Transpose.ROTATE_180,
+            Image.Transpose.ROTATE_90, Image.Transpose.ROTATE_270,
+            (Image.Transpose.FLIP_LEFT_RIGHT, Image.Transpose.ROTATE_90),
+            (Image.Transpose.FLIP_LEFT_RIGHT, Image.Transpose.ROTATE_270),
+        ]
         for operation in transforms:
             with self.subTest(operation=operation), tempfile.TemporaryDirectory() as temp:
-                root, pair = self.pair_fixture(Path(temp), operation)
+                root, pair = self.pair_fixture(Path(temp))
+                right_path = root / pair["path_b"]
+                with Image.open(root / pair["path_a"]) as image:
+                    transformed = image.copy()
+                for step in operation if isinstance(operation, tuple) else (operation,):
+                    transformed = transformed.transpose(step)
+                transformed.save(right_path)
                 cache = ImageCache(root)
                 try:
                     results = compare_pair(cache, pair)
