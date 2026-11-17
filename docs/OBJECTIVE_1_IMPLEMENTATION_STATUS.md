@@ -38,7 +38,7 @@ No real-data training, validated model comparison, test-set evaluation, or clini
 
 - Obtain research/data-use clearance for the exact files, including upstream component rights and attribution requirements.
 - Complete or formally disposition human duplicate review; current queue has 4,161 of 4,162 pairs pending.
-- Assess patient/source grouping. Patient-level independence is unverified.
+- Record validated patient/source grouping coverage if available. Patient-level independence remains unverified and is not an unconditional prerequisite for the research lead's approved image-level, duplicate-group-aware evaluation; no patient-independent claim may be made.
 - Review and approve the provisional split and predeclare the protocol, including computational-performance measurements if required.
 - Resolve the Windows dataset-audit test environment before relying on a fresh full audit test run.
 - Run approved experiments in an explicitly authorized environment, with the provisional test partition isolated until one-time evaluation.
