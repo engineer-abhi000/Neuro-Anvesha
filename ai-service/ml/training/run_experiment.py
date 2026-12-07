@@ -63,8 +63,6 @@ def run_experiment(
             },
         )
 
-    if config.model.pretrained:
-        raise ValueError("M5.1 does not download pretrained weights; set model.pretrained = false")
     config = replace(
         config,
         dataset=replace(config.dataset, manifest_path=str(manifest)),
