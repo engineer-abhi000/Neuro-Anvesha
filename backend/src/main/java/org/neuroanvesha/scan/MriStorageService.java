@@ -10,9 +10,9 @@ import org.springframework.web.multipart.MultipartFile;
 
 record StoredMri(String key, String mimeType) {}
 @Service
-class MriStorageService {
+public class MriStorageService {
     private final Path root;
-    MriStorageService(@Value("${neuroanvesha.storage.root}") String root) { this.root = Path.of(root).toAbsolutePath().normalize(); }
+    public MriStorageService(@Value("${neuroanvesha.storage.root}") String root) { this.root = Path.of(root).toAbsolutePath().normalize(); }
     StoredMri store(MultipartFile file) {
         if (file == null || file.isEmpty()) throw ApiException.badRequest("An MRI file is required.");
         if (file.getSize() > 100L * 1024 * 1024) throw new ApiException(org.springframework.http.HttpStatus.PAYLOAD_TOO_LARGE,"FILE_TOO_LARGE","MRI uploads must not exceed 100 MB.");
@@ -32,5 +32,5 @@ class MriStorageService {
         throw ApiException.badRequest("The uploaded content is not a supported JPEG, PNG, or DICOM MRI file.");
     }
     void delete(String key) { try { Files.deleteIfExists(root.resolve(key).normalize()); } catch(IOException ignored) { } }
-    Path resolve(String key) { Path path=root.resolve(key).normalize(); if (!path.startsWith(root)) throw ApiException.badRequest("Invalid storage reference."); return path; }
+    public Path resolve(String key) { Path path=root.resolve(key).normalize(); if (!path.startsWith(root)) throw ApiException.badRequest("Invalid storage reference."); return path; }
 }
