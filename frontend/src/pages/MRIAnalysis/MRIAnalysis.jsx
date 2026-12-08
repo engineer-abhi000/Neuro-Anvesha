@@ -1,7 +1,12 @@
 ﻿import { useEffect, useState } from 'react';
 import { LoadState, Notice, PageHeader, Panel } from '../../components/common/UI.jsx';
 import { validateMriFile } from '../../services/validation.js';
-import { getModels, startClassification, uploadMri } from '../../services/researchService.js';
+import {
+  getModels,
+  getClassification,
+  startClassification,
+  uploadMri
+} from '../../services/researchService.js';
 
 export default function MRIAnalysis() {
   const [file, setFile] = useState(null);
@@ -13,8 +18,41 @@ export default function MRIAnalysis() {
   const [error, setError] = useState('');
   const [step, setStep] = useState('idle');
   const [runId, setRunId] = useState('');
+  const [analysis, setAnalysis] = useState(null);
   const [dragging, setDragging] = useState(false);
   useEffect(() => { getModels().then((data) => { const items = data?.items || []; setModels(items); setModelId(items[0]?.id || ''); }).catch((err) => setError(err.message)).finally(() => setModelsLoading(false)); }, []);
+  useEffect(() => {
+    if (!runId) return;
+
+    let cancelled = false;
+    let timer;
+
+    const pollStatus = async () => {
+      try {
+        const data = await getClassification(runId);
+
+        if (cancelled) return;
+
+        setAnalysis(data);
+
+        if (!['succeeded', 'failed'].includes(data.status)) {
+          timer = setTimeout(pollStatus, 2000);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(`Could not retrieve analysis status: ${err.message}`);
+        }
+      }
+    };
+
+    pollStatus();
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [runId]);
+
   const onFile = (candidate) => { setError(validateMriFile(candidate)); setFile(candidate || null); };
   const submit = async (event) => {
     event.preventDefault();
@@ -51,9 +89,66 @@ export default function MRIAnalysis() {
           <button className="button button-primary" type="submit" disabled={step === 'uploading' || step === 'classifying' || modelsLoading || !models.length}>{step === 'uploading' ? 'Uploading scan…' : step === 'classifying' ? 'Starting classification…' : 'Upload and analyze'}</button>
         </form>
       </Panel>
-      <Panel title="Analysis status" description="Your run status is retrieved from the classification service.">
-        {step === 'uploading' || step === 'classifying' ? <LoadState label={step === 'uploading' ? 'Uploading MRI securely…' : 'Submitting classification…'} /> : runId ? <div className="status-summary"><span className="status-large">◷</span><h3>Run queued</h3><p>Run <code>{runId}</code> is now available for status tracking.</p><a className="button button-secondary" href={`/classification-results?runId=${encodeURIComponent(runId)}`}>Open result view</a></div> : <div className="status-summary muted-summary"><span className="status-large">◌</span><h3>Ready when you are</h3><p>Upload a scan to create a classification run. The result will appear here once the API accepts it.</p></div>}
-        <div className="secure-note">ⓘ Files and metadata are sent only to the configured service. Avoid uploading data you are not authorized to use.</div>
+      <Panel title="Analysis status" description="Live classification status and prediction results.">
+        {!runId && (
+          <div className="status-summary muted-summary">
+            <span className="status-large">◌</span>
+            <h3>Ready when you are</h3>
+            <p>Upload an MRI scan and select a model to begin analysis.</p>
+          </div>
+        )}
+
+        {runId && (!analysis || ['queued', 'running'].includes(analysis.status)) && (
+          <div className="status-summary">
+            <span className="status-large">◷</span>
+            <h3>{analysis?.status === 'running' ? 'Analysis in progress' : 'Classification queued'}</h3>
+            <p>{analysis?.status === 'running' ? 'The AI model is analyzing your MRI scan.' : 'Your scan is waiting for classification.'}</p>
+            <LoadState label="Processing MRI scan..." />
+          </div>
+        )}
+
+        {analysis?.status === 'succeeded' && analysis.result && (
+          <div className="status-summary">
+            <span className="status-large">✓</span>
+            <h3>Analysis completed</h3>
+
+            <div className="prediction-result">
+              <p>Predicted class</p>
+              <h2>{analysis.result.predictedClass.replaceAll('_', ' ')}</h2>
+
+              <p>Confidence</p>
+              <h2>{(analysis.result.confidence * 100).toFixed(2)}%</h2>
+
+              <h3>Class probabilities</h3>
+              {analysis.result.classScores?.map((item) => (
+                <div key={item.class} className="score-item">
+                  <div className="score-label">
+                    <span>{item.class.replaceAll('_', ' ')}</span>
+                    <strong>{(item.score * 100).toFixed(2)}%</strong>
+                  </div>
+                  <div className="score-track">
+                    <div className="score-fill" style={{ width: `${item.score * 100}%` }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <p>Run ID: <code>{runId}</code></p>
+            <span className="status-badge status-success">Succeeded</span>
+          </div>
+        )}
+
+        {analysis?.status === 'failed' && (
+          <div className="status-summary">
+            <span className="status-large">!</span>
+            <h3>Analysis failed</h3>
+            <p>{analysis.error?.message || 'The classification could not be completed.'}</p>
+          </div>
+        )}
+
+        <div className="secure-note">
+          ⓘ AI-assisted research prototype. Results do not replace clinical judgment.
+        </div>
       </Panel>
     </div>
   </section>;

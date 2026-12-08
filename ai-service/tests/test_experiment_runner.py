@@ -121,18 +121,36 @@ class ExperimentRunnerTests(unittest.TestCase):
             finally:
                 self.cleanup_run(output_directory, run_id)
 
-    def test_runner_refuses_pretrained_weights(self) -> None:
+    def test_runner_passes_pretrained_setting_to_model_factory(self) -> None:
         with SyntheticManifest() as fixture:
             config = self.config_for_cpu_smoke()
             config = replace(config, model=replace(config.model, pretrained=True))
-            with self.assertRaisesRegex(ValueError, "does not download pretrained weights"):
-                run_experiment(
+            expected_result = object()
+
+            with (
+                patch(
+                    "ml.training.run_experiment.create_dataloaders",
+                    return_value={"train": object(), "validation": object()},
+                ),
+                patch(
+                    "ml.training.run_experiment.create_configured_model",
+                    return_value=object(),
+                ) as model_factory,
+                patch(
+                    "ml.training.run_experiment.fit",
+                    return_value=expected_result,
+                ),
+            ):
+                result = run_experiment(
                     "mobilenet_v3_small",
                     config,
                     fixture.manifest_path,
-                    f"m5reject-{uuid4().hex}",
+                    f"pretrained-config-{uuid4().hex}",
                     Path(tempfile.gettempdir()),
                 )
+
+            self.assertIs(result, expected_result)
+            self.assertTrue(model_factory.call_args.args[0].model.pretrained)
 
     def test_runner_seeds_model_initialization_before_factory(self) -> None:
         import torch
